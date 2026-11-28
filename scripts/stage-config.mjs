@@ -101,9 +101,32 @@ export function withoutAud(vars) {
   return Object.fromEntries(Object.entries(vars ?? {}).filter(([name]) => name !== "ACCESS_AUD"));
 }
 
-/** What `wrangler deploy --secrets-file` uploads for stage: the Worker reads it as env.ACCESS_AUD all the same. */
+/**
+ * Sign-in page providers on stage (docs/stage.md): `STAGE_AUTH_PROVIDERS`, `STAGE_AUTH_ALLOW` and each
+ * `STAGE_AUTH_SECRET_<ID>` become the Worker's `DAIDAL_AUTH_PROVIDERS`, `DAIDAL_AUTH_ALLOW` and
+ * `DAIDAL_AUTH_SECRET_<ID>` (docs/sign-in.md). Unset, stage signs in through Access alone, as prod does.
+ */
+export function stageAuth(env) {
+  const out = {};
+  const put = (name, value) => {
+    const v = String(value ?? "").trim();
+    if (v) out[name] = v;
+  };
+  put("DAIDAL_AUTH_PROVIDERS", env.STAGE_AUTH_PROVIDERS);
+  put("DAIDAL_AUTH_ALLOW", env.STAGE_AUTH_ALLOW);
+  for (const [name, value] of Object.entries(env)) {
+    const id = /^STAGE_AUTH_SECRET_([A-Z0-9_]{1,40})$/.exec(name)?.[1];
+    if (id) put(`DAIDAL_AUTH_SECRET_${id}`, value);
+  }
+  return out;
+}
+
+/**
+ * What `wrangler deploy --secrets-file` uploads for stage: the Access AUD (the Worker reads it as env.ACCESS_AUD all
+ * the same) and any sign-in settings. The settings go up as secrets too, so the deploy log never prints them.
+ */
 export function stageSecrets(env) {
-  return { ACCESS_AUD: String(env.STAGE_ACCESS_AUD ?? "").trim() };
+  return { ACCESS_AUD: String(env.STAGE_ACCESS_AUD ?? "").trim(), ...stageAuth(env) };
 }
 
 /** Where the stage secrets go: never committed, like the generated config beside it. */

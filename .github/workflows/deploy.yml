@@ -302,6 +302,12 @@ jobs:
         env:
           STAGE_D1_ID: ${{ secrets.STAGE_D1_ID || vars.STAGE_D1_ID }}
           STAGE_ACCESS_AUD: ${{ secrets.STAGE_ACCESS_AUD || vars.STAGE_ACCESS_AUD }}
+          # Optional: sign-in page providers on stage (docs/stage.md). Unset, stage signs in through Access alone.
+          STAGE_AUTH_PROVIDERS: ${{ vars.STAGE_AUTH_PROVIDERS }}
+          STAGE_AUTH_ALLOW: ${{ secrets.STAGE_AUTH_ALLOW || vars.STAGE_AUTH_ALLOW }}
+          STAGE_AUTH_SECRET_GITHUB: ${{ secrets.STAGE_AUTH_SECRET_GITHUB }}
+          STAGE_AUTH_SECRET_GOOGLE: ${{ secrets.STAGE_AUTH_SECRET_GOOGLE }}
+          STAGE_AUTH_SECRET_OIDC: ${{ secrets.STAGE_AUTH_SECRET_OIDC }}
       - if: steps.line.outputs.deploy == 'true'
         name: Apply migrations to the stage database
         run: ./node_modules/.bin/wrangler d1 migrations apply skope-stage --remote -c wrangler.stage.jsonc
