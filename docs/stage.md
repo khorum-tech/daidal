@@ -105,6 +105,45 @@ Stage runs pull-request code, so it must not hold prod's keys:
 - Deploy jobs install with `--ignore-scripts`, so no dependency runs code while a token is in reach, and checkouts
   don't save the GitHub token.
 
+## Sign-in page providers on stage
+
+Stage signs in through Access alone, like prod. To try Daidal's own sign-in page there (docs/sign-in.md), give the
+`stage` environment these settings; the next stage deploy puts them on the Worker as secrets, so the public deploy log
+never shows them. Access stays in front of stage either way: you pass Zero Trust first, then Daidal's sign-in page.
+
+| Setting | Kind | Value |
+| --- | --- | --- |
+| `STAGE_AUTH_PROVIDERS` | variable | The providers, as for `DAIDAL_AUTH_PROVIDERS`, for example `[{"type":"github","clientId":"<client id>"}]` |
+| `STAGE_AUTH_ALLOW` | secret (or variable) | Who may sign in that way, as for `DAIDAL_AUTH_ALLOW`, for example your own email |
+| `STAGE_AUTH_SECRET_GITHUB` | secret | The GitHub OAuth app's client secret (`STAGE_AUTH_SECRET_GOOGLE` and `STAGE_AUTH_SECRET_OIDC` work the same for a provider with id `google` or `oidc`) |
+
+For GitHub: *GitHub → Settings → Developer settings → OAuth Apps → New OAuth App*, with homepage
+`https://daidal-stage.khorum.org` and callback URL `https://daidal-stage.khorum.org/auth/callback/github`. Copy its
+client id into `STAGE_AUTH_PROVIDERS` and generate a client secret for `STAGE_AUTH_SECRET_GITHUB`.
+
+For Google: in the Google Cloud console, *APIs & Services → Credentials → Create credentials → OAuth client ID*,
+type *Web application*, with authorized JavaScript origin `https://daidal-stage.khorum.org` and authorized redirect
+URI `https://daidal-stage.khorum.org/auth/callback/google`. Then set:
+
+| Setting | Value |
+| --- | --- |
+| `STAGE_AUTH_PROVIDERS` | `[{"type":"google","clientId":"<client id>"}]` |
+| `STAGE_AUTH_SECRET_GOOGLE` | The OAuth client's secret |
+| `STAGE_AUTH_ALLOW` | Your email |
+
+If the OAuth consent screen is in *Testing*, add your Google account as a test user there, or Google refuses the
+sign-in. Daidal asks for `openid email profile` and needs Google to report the email as verified, which it does for
+Google accounts.
+
+- With only page providers listed, Daidal ignores Access's identity, so signing out shows Daidal's sign-in page.
+  List `{"type":"access"}` too to keep Access signing you straight in.
+- Accounts are matched by verified email: the first time a Google or GitHub identity signs in, it joins the account
+  with its email (Access signs you in under your email too), and it stays on that account after. So Google on both
+  Zero Trust and Daidal's page lands in one profile. The stage data belongs to `STAGE_OWNER_EMAIL`; a provider that
+  signs you in with another email opens a separate, empty account.
+- A secret removed from the environment stays on the Worker until you delete it there
+  (`wrangler secret delete <name> --name skope-stage`). To go back to Access alone, delete `DAIDAL_AUTH_PROVIDERS`.
+
 ## Seeding locally
 
 To load the stage data into your local database (this clears every table in it first):
