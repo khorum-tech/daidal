@@ -327,6 +327,33 @@ describe("sessions", () => {
     expect((await b.go("/api/me")).status).toBe(401);
   });
 
+  it("ends a session once its person is taken off the allow-list, or its provider is turned off", async () => {
+    const sessions = (email: string) => env.DB.prepare("SELECT COUNT(*) AS n FROM sessions WHERE email = ?").bind(email).first<{ n: number }>();
+    const later = (b: ReturnType<typeof browser>, e: Env) => {
+      const next = browser(e);
+      for (const [k, v] of b.jar) next.jar.set(k, v);
+      return next;
+    };
+
+    idp.next = { sub: "oidc-allow-1", email: "edsger@corp.example", email_verified: true };
+    const listed = browser(configured({ DAIDAL_AUTH_ALLOW: "edsger@corp.example, @other.example" }));
+    await signIn(listed, "corp");
+    expect((await listed.go("/api/me")).status).toBe(200);
+    // Still on the list (by domain now): the session carries on.
+    expect((await later(listed, configured({ DAIDAL_AUTH_ALLOW: "@corp.example" })).go("/api/me")).status).toBe(200);
+    // Off the list: signed out, and the session is gone, so putting them back doesn't bring it back.
+    expect((await later(listed, configured({ DAIDAL_AUTH_ALLOW: "@other.example" })).go("/api/me")).status).toBe(401);
+    expect((await sessions("edsger@corp.example"))?.n).toBe(0);
+    expect((await later(listed, configured({ DAIDAL_AUTH_ALLOW: "*" })).go("/api/me")).status).toBe(401);
+
+    idp.next = { sub: "oidc-allow-2", email: "barbara@corp.example", email_verified: true };
+    const signedIn = browser(configured());
+    await signIn(signedIn, "corp");
+    const withoutCorp = configured({ DAIDAL_AUTH_PROVIDERS: JSON.stringify(PROVIDERS.filter(p => p.id !== "corp")) });
+    expect((await later(signedIn, withoutCorp).go("/api/me")).status).toBe(401);
+    expect((await sessions("barbara@corp.example"))?.n).toBe(0);
+  });
+
   it("signs out everywhere, and a personal access token can't", async () => {
     idp.next = { sub: "oidc-6", email: "linus@corp.example", email_verified: true };
     const one = browser(configured());

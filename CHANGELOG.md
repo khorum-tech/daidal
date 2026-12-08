@@ -129,6 +129,9 @@ All notable changes to Daidal. The format follows [Keep a Changelog](https://kee
   skope.khorum-oss.org and skope-stage.khorum-oss.org, still answer.
 
 ### Fixed
+- **A session ends when its person leaves the allow-list.** The sign-in page checked `DAIDAL_AUTH_ALLOW` only when
+  someone signed in, so taking them off the list (or turning their provider off) left their session working for up to
+  30 days. Every request now checks again, and ends a session that no longer qualifies. Core is unchanged.
 - **Every backup that exports can be imported again.** A workspace export allowed 64 MB while an import read 10 MB,
   and a document near the 1 MB limit was too big for the import's statements, so a backup could download and then
   fail to restore. An export is now measured as the file it sends and refused (413) over the 10 MB an import reads,
