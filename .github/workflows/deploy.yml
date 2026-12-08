@@ -36,15 +36,21 @@ jobs:
     if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.release) }}
     runs-on: ubuntu-latest
     outputs:
-      # By hand, stage deploys exactly the commit tested here, even if the branch moves on meanwhile.
+      # Stage deploys exactly the commit tested here, even if the branch moves on meanwhile.
       sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # By hand, the branch named; otherwise the event's own commit.
-          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || '' }}
+          # By hand, the branch named. On a pull request, its head commit, which is what stage deploys: GitHub's
+          # default there is a merge with the base branch that never deploys anywhere. On a push, the commit pushed.
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.branch || github.event.pull_request.head.sha || '' }}
+          # A pull request's history, so the core check below can find where it left the base branch.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
+      # The check of this run's name ("test") lands on this commit: a release by hand deploys a PR's head only
+      # once a run here has passed for it (the stage job).
       - id: sha
+        name: Record the commit tested
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -61,7 +67,7 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git fetch --depth=1 --no-tags origin "refs/heads/$BASE_REF"
+          git fetch --no-tags origin "refs/heads/$BASE_REF"
           node scripts/core-version-check.mjs
       - run: npm run build
       - run: npm run typecheck
@@ -124,15 +130,15 @@ jobs:
   # Stage: one shared site, on the hostnames in scripts/stage-config.mjs.
   #
   # Every push to a PR from this repository opened by a code owner (.github/CODEOWNERS on main), draft or not,
-  # deploys it to stage once its tests pass, and resets stage's data to the invented stage data (stage/diagrams.ts):
-  # the last PR pushed is what stage shows. A merge or close deploys nothing. A PR from anyone else never deploys by
+  # deploys it to stage once its tests pass on that exact commit, and resets stage's data to the invented stage data
+  # (stage/diagrams.ts): the last PR pushed is what stage shows. A merge or close deploys nothing. A PR from anyone else never deploys by
   # itself; a code owner can put it there by hand. Whenever a push doesn't deploy, the run says why as a warning,
   # in its summary and on the PR.
   #
   # By hand: Actions → deploy → Run workflow (from main), naming a branch. Tests run on that branch, then it goes on
   # stage. With "hold" ticked, PR pushes leave stage alone until the hold ends: after 12 hours, when the held
   # branch is merged or deleted, when a code owner runs it again with "release", or when another branch is deployed
-  # by hand. The hold is kept as a GitHub deployment on the `stage-hold` environment.
+  # by hand. A release deploys the open PR pushed most recently only if a test run passed on its head commit. The hold is kept as a GitHub deployment on the `stage-hold` environment.
   #
   # Fork PRs never get stage: GitHub gives them no secrets, and this job never runs their code with the Cloudflare
   # token (never switch to pull_request_target). One-time setup: docs/stage.md.
@@ -254,7 +260,26 @@ jobs:
               out "release=true"
               if [ -n "$latest_pr" ]; then
                 read -r pr sha branch <<< "$latest_pr"
-                out "deploy=true"
+                # Nothing is tested on a release, so its head goes on stage only if a run of this workflow passed
+                # its test job on that very commit (a run since tests began checking out the PR head: it has the
+                # "Record the commit tested" step).
+                tested=""
+                for run_id in $(gh api "repos/$REPO/actions/workflows/deploy.yml/runs?head_sha=$sha&status=completed&per_page=20" \
+                    --jq '.workflow_runs[] | select(.event == "pull_request" or .event == "workflow_dispatch") | .id' || true); do
+                  if gh api "repos/$REPO/actions/runs/$run_id/jobs?filter=latest" --jq \
+                      '.jobs[] | select(.name == "test" and .conclusion == "success" and .head_sha == "'"$sha"'")
+                        | select(any(.steps[]; .name == "Record the commit tested" and .conclusion == "success")) | .id' \
+                      2>/dev/null | grep -q .; then
+                    tested="$run_id"; break
+                  fi
+                done
+                if [ -n "$tested" ]; then
+                  out "deploy=true"
+                else
+                  pr=""; sha=""; branch=""
+                  out "deploy=false"
+                  echo "::warning title=Stage released, not deployed::The open PR pushed most recently has no passing test run for its latest commit, so stage stays as it is; its next push deploys once its tests pass."
+                fi
               else
                 out "deploy=false"
                 echo "::notice title=Stage released::No open PR to put on stage; the next PR push deploys."
@@ -275,7 +300,12 @@ jobs:
             out "not_owner=true"
             echo "::warning title=Stage not deployed::Only PRs opened by a code owner (.github/CODEOWNERS) deploy to stage by themselves."
           else
-            pr="$PR"; sha="$HEAD_SHA"; branch="$HEAD_REF"
+            # The commit the test job passed, which is the PR's head (a push since then starts its own run).
+            if [ "$TESTED_SHA" != "$HEAD_SHA" ]; then
+              echo "::error title=Untested commit::The commit tested isn't this PR's head, so it doesn't go on stage."
+              exit 1
+            fi
+            pr="$PR"; sha="$TESTED_SHA"; branch="$HEAD_REF"
             out "deploy=true"
           fi
           [ -n "${sha:-}" ] && { out "sha=$sha"; out "branch=$branch"; }

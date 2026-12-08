@@ -3,6 +3,8 @@
 Every push to a code owner's pull request goes on **https://daidal-stage.khorum.org** (the old address,
 `skope-stage.khorum-oss.org`, still answers): a deploy puts that branch there and resets its database to the invented stage diagrams in [`stage/diagrams.ts`](../stage/diagrams.ts).
 The `stage` job in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) does it, after `test` passes.
+**Stage only gets a commit whose tests passed.** On a pull request, `test` checks out the PR's head commit (not
+GitHub's merge with `main`), and that same commit is what deploys.
 
 - **One shared stage, the last PR pushed.** A Worker `skope-stage`, a D1 `skope-stage`, one site (its hostnames are
   `STAGE_HOSTS` in [`scripts/stage-config.mjs`](../scripts/stage-config.mjs)). Each push to a PR opened by a code
@@ -24,7 +26,8 @@ The `stage` job in [`.github/workflows/deploy.yml`](../.github/workflows/deploy.
   - *Reset data* (on by default): untick it to deploy the code and keep what's in stage's database (migrations
     still run).
   - *Release*: run it again with *release* ticked (branch ignored) to end the hold. Stage deploys
-    straight away: the open PR pushed most recently goes on stage. Deploying another branch by hand also replaces
+    straight away: the open PR pushed most recently goes on stage, if a `test` run has passed on its latest commit.
+    If none has, the hold still ends, the run says why in a warning, and the PR's next push deploys once its tests pass. Deploying another branch by hand also replaces
     the hold, or clears it if *hold* is unticked.
 
   The hold lives as a GitHub deployment on a `stage-hold` environment (GitHub creates it the first time; it

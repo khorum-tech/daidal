@@ -129,6 +129,10 @@ All notable changes to Daidal. The format follows [Keep a Changelog](https://kee
   skope.khorum-oss.org and skope-stage.khorum-oss.org, still answer.
 
 ### Fixed
+- **Stage deploys only a commit whose tests passed.** A PR's tests ran on GitHub's merge with `main` while stage
+  deployed the PR's head, and releasing a hold by hand put the latest PR on stage without checking its tests. Tests now
+  run on the PR's head, stage deploys that same commit, and a release deploys only a head with a passing test run. The
+  core version check now compares a PR with where it left `main`. Core is unchanged.
 - **Unsaved changes survive a save conflict.** When someone else saved first, the editor stopped counting its own
   refused change as unsaved, and **Load the latest** replaced it. The strip now offers **Keep mine as a copy** (a new
   diagram beside it, which opens) or **Discard mine and load theirs**; leaving or reloading in the meantime asks
