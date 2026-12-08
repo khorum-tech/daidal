@@ -40,7 +40,7 @@ A tool acts as you, through the same API as the app:
   most 120 changes a minute.
 - Requests are capped at a little over 1 MB, the size of the largest diagram.
 
-Someone with the diagram open in the editor is told it changed somewhere else and can load the latest.
+Someone with the diagram open in the editor is told it changed somewhere else when they next edit, and can keep their changes as a copy or discard them and load the latest.
 
 ## Connecting a client
 

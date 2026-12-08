@@ -298,7 +298,8 @@ test.describe("the app at /app", () => {
     expect(saved.rev).toBe(2);
   });
 
-  test("stops saving when someone else saved first, and picks up again after loading theirs", async ({ page, request }) => {
+  /** Opens the stage ledger, has another tab save it first, then moves a node here so the save is refused. */
+  async function conflicted(page: Page, request: APIRequestContext) {
     const { diagrams } = await importStageData(request);
     const id = diagrams["ledger-platform"];
     await page.goto(`/app/d/${id}`);
@@ -307,15 +308,34 @@ test.describe("the app at /app", () => {
     const theirs = await (await request.get(`/api/diagrams/${id}`)).json();
     expect((await request.put(`/api/diagrams/${id}`, { data: { rev: theirs.rev, name: "renamed elsewhere" } })).status()).toBe(200);
 
+    const before = theirs.doc.nodes.find((n: { id: string }) => n.id === "edge").layout;
     const box = (await page.locator('[data-node="edge"]').boundingBox())!;
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width / 2 + 30, box.y + box.height / 2 + 30, { steps: 4 });
     await page.mouse.up();
-    await expect(page.getByTestId("save-status")).toContainText("This diagram changed somewhere else");
-    await page.getByRole("button", { name: "Load the latest" }).click();
+    await expect(page.getByTestId("save-status")).toContainText("This diagram changed somewhere else, so your changes aren’t saved");
+    return { id, before };
+  }
+
+  test("stops saving when someone else saved first, and loads theirs only when told to discard", async ({ page, request }) => {
+    await conflicted(page, request);
+    await page.getByRole("button", { name: "Discard mine and load theirs" }).click();
     await expect(page.getByTestId("save-status")).toContainText("Saved · double-click the canvas to add a node");
     await expect(page).toHaveTitle("renamed elsewhere · Daidal");
+  });
+
+  test("keeps the unsaved changes as a copy after a conflict, leaving theirs as it is", async ({ page, request }) => {
+    const { id, before } = await conflicted(page, request);
+    await page.getByRole("button", { name: "Keep mine as a copy" }).click();
+    await expect(page).not.toHaveURL(new RegExp(`/app/d/${id}$`));
+    await expect(page).toHaveTitle(/ \(my changes\) · Daidal$/);
+    const copyId = new URL(page.url()).pathname.split("/").pop();
+    const copy = await (await request.get(`/api/diagrams/${copyId}`)).json();
+    expect(copy.doc.nodes.find((n: { id: string }) => n.id === "edge").layout).not.toEqual(before);
+    const original = await (await request.get(`/api/diagrams/${id}`)).json();
+    expect(original.name).toBe("renamed elsewhere");
+    expect(original.doc.nodes.find((n: { id: string }) => n.id === "edge").layout).toEqual(before);
   });
 
   test("takes the getting-started tour from the menu: each step moves on once it's done, and finishing is remembered", async ({ page }) => {

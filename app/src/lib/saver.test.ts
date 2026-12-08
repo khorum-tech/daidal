@@ -55,6 +55,8 @@ describe('Saver', () => {
 		calls[0].reject(new ApiError(409, 'the diagram changed since you loaded it'));
 		await vi.runAllTimersAsync();
 		expect(s.state).toBe('conflict');
+		// The refused change hasn't been saved anywhere, so leaving would lose it.
+		expect(s.unsaved).toBe(true);
 		s.queue(doc(2));
 		await vi.runAllTimersAsync();
 		expect(calls).toHaveLength(1);

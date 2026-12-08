@@ -129,6 +129,10 @@ All notable changes to Daidal. The format follows [Keep a Changelog](https://kee
   skope.khorum-oss.org and skope-stage.khorum-oss.org, still answer.
 
 ### Fixed
+- **Unsaved changes survive a save conflict.** When someone else saved first, the editor stopped counting its own
+  refused change as unsaved, and **Load the latest** replaced it. The strip now offers **Keep mine as a copy** (a new
+  diagram beside it, which opens) or **Discard mine and load theirs**; leaving or reloading in the meantime asks
+  first. Core is unchanged.
 - **A session ends when its person leaves the allow-list.** The sign-in page checked `DAIDAL_AUTH_ALLOW` only when
   someone signed in, so taking them off the list (or turning their provider off) left their session working for up to
   30 days. Every request now checks again, and ends a session that no longer qualifies. Core is unchanged.

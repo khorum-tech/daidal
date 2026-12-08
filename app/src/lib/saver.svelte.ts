@@ -6,7 +6,8 @@ export type SaveState = 'saved' | 'pending' | 'saving' | 'error' | 'conflict';
 /**
  * Saves a diagram's document as it changes. Changes close together go as one save; only one save is in flight at
  * a time, and a change made meanwhile goes next. Every save carries the revision it was made against, so a 409
- * means someone else saved in between: saving stops there ("conflict") until the page reloads the diagram.
+ * means someone else saved in between: saving stops there ("conflict") until the page reloads the diagram. The
+ * refused change is still unsaved: the page keeps it until the person saves it as a copy or chooses to discard it.
  */
 export class Saver {
 	state = $state<SaveState>('saved');
@@ -73,8 +74,8 @@ export class Saver {
 		}
 	}
 
-	/** Whether leaving now would lose a change. */
+	/** Whether leaving now would lose a change: one waiting or in flight, or one the server refused. */
 	get unsaved(): boolean {
-		return this.state === 'pending' || this.state === 'saving' || this.state === 'error';
+		return this.state !== 'saved';
 	}
 }

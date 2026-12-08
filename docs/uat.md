@@ -258,7 +258,7 @@ Open **ledger-platform** for sections 4 to 14 unless a case says otherwise.
 | ID | Do | Expect | On | Result |
 |----|----|--------|----|--------|
 | SAVE-1 | Make an edit and watch the strip | Saving…, then Saved | D P | |
-| SAVE-2 | Open the same diagram in two tabs; edit in one, then edit in the other | The second says it changed somewhere else and offers to load the latest; loading it shows the first tab's edit | D | |
+| SAVE-2 | Open the same diagram in two tabs; edit in one, then edit in the other | The second says it changed somewhere else and offers Keep mine as a copy or Discard mine and load theirs; keeping opens a copy with the second tab's edit, discarding shows the first tab's | D | |
 | SAVE-3 | Go offline (devtools), edit, come back online, **Try again** | "Couldn't save", then it saves | D | |
 | SAVE-4 | Edit, then navigate away straight away | The edit is saved (check by reopening) | D | |
 
@@ -291,7 +291,7 @@ Open **ledger-platform** for sections 4 to 14 unless a case says otherwise.
 | ID | Do | Expect | On | Result |
 |----|----|--------|----|--------|
 | MCP-1 | Locally: `npx wrangler dev`, make a Read-and-write token under AI access, run the Claude Code command it gives, then `claude mcp list` | `daidal … ✓ Connected` | D | |
-| MCP-2 | In Claude Code: “List my Daidal diagrams, then add an MCP Server called Tools to <one> and connect <a node> to it” | It names your diagrams, makes the change, and the editor shows it after a reload (or offers to load the latest if open) | D | |
+| MCP-2 | In Claude Code: “List my Daidal diagrams, then add an MCP Server called Tools to <one> and connect <a node> to it” | It names your diagrams, makes the change, and the editor shows it after a reload (or, if open, offers to keep your changes as a copy or load the latest) | D | |
 | MCP-3 | With a **Read** token, ask it to change something | It says the token can only read; nothing changes | D | |
 | MCP-4 | Online (once Managed OAuth is on, see `docs/mcp.md`): add `https://<site>/mcp` as a claude.ai custom connector and sign in | It lists your workspaces as you | D | |
 
