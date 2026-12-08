@@ -87,4 +87,25 @@ describe("stage-config", () => {
     expect(() => stageConfig(prod, { STAGE_D1_ID: "x", STAGE_ACCESS_AUD: " " })).toThrow(/STAGE_ACCESS_AUD/);
     expect(() => stageConfig(prod, { STAGE_ACCESS_AUD: "x" })).toThrow(/STAGE_D1_ID/);
   });
+
+  it("carries sign-in page providers to stage as secrets, and nothing when they are unset", () => {
+    const env = {
+      ...STAGE_ENV,
+      STAGE_AUTH_PROVIDERS: ' [{"type":"github","clientId":"abc"}] ',
+      STAGE_AUTH_ALLOW: "me@example.com",
+      STAGE_AUTH_SECRET_GITHUB: "gh-secret",
+      STAGE_AUTH_SECRET_GOOGLE: "",
+      STAGE_AUTH_SECRET_bad: "ignored",
+    };
+    expect(stageSecrets(env)).toEqual({
+      ACCESS_AUD: "stage-aud",
+      DAIDAL_AUTH_PROVIDERS: '[{"type":"github","clientId":"abc"}]',
+      DAIDAL_AUTH_ALLOW: "me@example.com",
+      DAIDAL_AUTH_SECRET_GITHUB: "gh-secret",
+    });
+    // Never in the config, whose variables the deploy log prints.
+    const text = stageConfigText(PROD, env);
+    for (const value of ["gh-secret", "me@example.com", "clientId"]) expect(text).not.toContain(value);
+    expect(stageSecrets(STAGE_ENV)).toEqual({ ACCESS_AUD: "stage-aud" });
+  });
 });
