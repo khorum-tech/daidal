@@ -1,5 +1,7 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { MAX_DOC_BYTES, MAX_NAME } from "../src/docs";
+import { LIMITS } from "../src/limits";
 import { api, doc, type Signer } from "./helpers";
 import { makeSigner } from "./tokens";
 
@@ -168,7 +170,7 @@ describe("POST /api/workspaces/import", () => {
 
   it("refuses a file too big for one request instead of half-writing it", async () => {
     // Rows share statements, but every new workspace takes two of its own.
-    const workspaces = Array.from({ length: 25 }, (_, i) => ({ name: `W${i}`, diagrams: [{ id: `d${i}`, doc: doc() }] }));
+    const workspaces = Array.from({ length: 50 }, (_, i) => ({ name: `W${i}`, diagrams: [{ id: `d${i}`, doc: doc() }] }));
     const res = await call.post("i-big@example.com", "/api/workspaces/import", backup(workspaces));
     expect(res.body).toEqual({ error: "the file is too large to import in one request; import one workspace at a time" });
     expect(await env.DB.prepare("SELECT 1 FROM workspaces WHERE owner_email = 'i-big@example.com' AND name = 'W0'").first()).toBeNull();
@@ -192,5 +194,91 @@ describe("GET /api/workspaces/:id/export", () => {
   it("marks a workspace personal only for its owner", async () => {
     await call.post("e-mine@example.com", "/api/workspaces", { name: "x" });
     expect((await call.get("e-mine@example.com", "/api/workspaces/personal:e-mine@example.com/export")).body.workspaces[0].personal).toBe(true);
+  });
+});
+
+/** A document whose stored text is exactly [bytes] long, its notes all quotes: escaped inside a JSON array, it doubles. */
+const quotedDoc = (name: string, bytes: number) => {
+  const base = JSON.stringify(doc(name, { notes: "" })).length;
+  const spare = bytes - base;
+  return doc(name, { notes: '"'.repeat(Math.floor(spare / 2)) + "a".repeat(spare % 2) });
+};
+const size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+
+/** A diagram in [email]'s personal workspace with [snapshots] in its history, written straight to the database as the app would keep it. */
+async function seedDiagram(email: string, name: string, document: unknown, snapshots: { label: string; doc: unknown }[]) {
+  await call.get(email, "/api/me");
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO diagrams (id, workspace_id, owner_email, name, doc, summary, updated_at) VALUES (?, ?, ?, ?, ?, '', ?)")
+    .bind(id, `personal:${email}`, email, name, JSON.stringify(document), now)
+    .run();
+  const insert = env.DB.prepare("INSERT INTO snapshots (id, diagram_id, label, author_email, doc, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+  for (let i = 0; i < snapshots.length; i += 20) {
+    await env.DB.batch(snapshots.slice(i, i + 20).map((s, j) => insert.bind(crypto.randomUUID(), id, s.label, email, JSON.stringify(s.doc), now - 1000 + i + j)));
+  }
+  return id;
+}
+
+describe("backup size boundaries", () => {
+  const saved = { ...LIMITS };
+  afterEach(() => Object.assign(LIMITS, saved));
+
+  it("imports a document at the 1 MB limit, even one that doubles when escaped", async () => {
+    const big = quotedDoc("big", MAX_DOC_BYTES);
+    expect(size(big)).toBe(MAX_DOC_BYTES);
+    const res = await call.post("b-doc@example.com", "/api/workspaces/import", backup([{ name: "Big", diagrams: [{ id: "big", doc: big, snapshots: [{ id: "s", label: "s", doc: big }] }] }]));
+    expect(res.status).toBe(201);
+    const [d] = (await call.get("b-doc@example.com", `/api/diagrams?workspace=${res.body.workspaces[0].id}`)).body;
+    expect((await call.get("b-doc@example.com", `/api/diagrams/${d.id}`)).body.doc).toEqual(big);
+    expect((await call.get("b-doc@example.com", `/api/diagrams/${d.id}/snapshots`)).body[0].doc).toEqual(big);
+  });
+
+  it("exports and restores the largest diagram the app keeps: a 1 MB document and a full history", async () => {
+    const email = "b-full@example.com";
+    const label = "l".repeat(MAX_NAME);
+    const each = Math.floor(LIMITS.historyBytes / LIMITS.snapshotsPerDiagram);
+    const snapshots = Array.from({ length: LIMITS.snapshotsPerDiagram }, (_, i) => ({ label, doc: quotedDoc(`s${i}`, each) }));
+    await seedDiagram(email, "n".repeat(MAX_NAME), quotedDoc("top", MAX_DOC_BYTES), snapshots);
+
+    const exported = await call.get(email, `/api/workspaces/personal:${email}/export`);
+    expect(exported.status).toBe(200);
+    expect(size(exported.body)).toBeLessThanOrEqual(LIMITS.backupBytes);
+    const restored = await call.post(email, "/api/workspaces/import", { ...exported.body, workspaces: [{ ...exported.body.workspaces[0], personal: false, name: "Restored" }] });
+    expect(restored.status).toBe(201);
+    expect(restored.body.workspaces[0]).toMatchObject({ diagrams: 1, snapshots: LIMITS.snapshotsPerDiagram });
+  });
+
+  it("exports a workspace exactly at the backup limit and restores it, and refuses one byte more", async () => {
+    const email = "b-edge@example.com";
+    const one = quotedDoc("edge", 40_000);
+    await seedDiagram(email, "edge", one, [{ label: "s", doc: one }]);
+    const exported = await call.get(email, `/api/workspaces/personal:${email}/export`);
+    const file = { ...exported.body, workspaces: [{ ...exported.body.workspaces[0], personal: false, name: "Edge" }] };
+    const bytes = size(exported.body);
+
+    LIMITS.backupBytes = bytes;
+    expect((await call.get(email, `/api/workspaces/personal:${email}/export`)).status).toBe(200);
+    expect(size(file)).toBeLessThanOrEqual(bytes);
+    expect((await call.post(email, "/api/workspaces/import", file)).status).toBe(201);
+
+    // The documents alone fit, so this is the built file being measured, not the first check.
+    LIMITS.backupBytes = bytes - 1;
+    const refused = await call.get(email, `/api/workspaces/personal:${email}/export`);
+    expect(refused.status).toBe(413);
+    expect(refused.body.error).toMatch(/^This workspace is too large to export in one file \(.+ MB; a backup holds at most .+\); move some diagrams/);
+    expect((await call.post(email, "/api/workspaces/import", exported.body)).status).toBe(413);
+  });
+
+  it("refuses to export a history the import would refuse, instead of sending a file that can't be restored", async () => {
+    const email = "b-legacy@example.com";
+    await seedDiagram(email, "old", doc("old"), [
+      { label: "a", doc: doc("a") },
+      { label: "b", doc: doc("b") },
+    ]);
+    LIMITS.snapshotsPerDiagram = 1;
+    const res = await call.get(email, `/api/workspaces/personal:${email}/export`);
+    expect(res.status).toBe(413);
+    expect(res.body.error).toMatch(/^The history of "old" is full .+Make a copy of the diagram/);
   });
 });

@@ -59,11 +59,12 @@ So that one person, or one runaway script, can't fill the database or make a sha
 
 | What | Limit |
 |------|-------|
-| Snapshots in one diagram's history | 200, and 20 MB in all (copy the diagram to start a fresh history) |
+| Snapshots in one diagram's history | 200, and 8 MB in all (copy the diagram to start a fresh history) |
 | Diagrams one person owns | 1000 |
 | Workspaces one person owns | 50, besides the personal one |
 | People in one workspace | 100 |
-| A workspace export | 64 MB (move diagrams to another workspace) |
+| A workspace export | 10 MB, what an import reads, so every export restores (move diagrams to another workspace) |
+| Download my data | 64 MB (export each workspace instead) |
 | Changes through a browser or OAuth sign-in | 300 a minute (autosave waits and carries on) |
 | Changes through a personal access token | 120 a minute |
 | One document | 1 MB; an import file 10 MB; an MCP request about 1 MB and 20 messages |

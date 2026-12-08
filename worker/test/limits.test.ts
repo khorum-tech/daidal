@@ -1,5 +1,6 @@
 import { env } from "cloudflare:test";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { MAX_DOC_BYTES } from "../src/docs";
 import { applyLimitOverrides, LIMITS } from "../src/limits";
 import { api, doc, type Signer } from "./helpers";
 import { makeSigner } from "./tokens";
@@ -20,6 +21,12 @@ const personal = (email: string) => `personal:${email}`;
 const diagram = async (email: string, name = "d") => (await call.post(email, "/api/diagrams", { workspace: personal(email), doc: doc(name) })).body;
 
 describe("limits", () => {
+  it("keeps the largest diagram the app allows inside one backup file", () => {
+    // A document, its full history, and for each snapshot its id, label (100 characters, up to 4 bytes each) and date.
+    const perSnapshot = 1024;
+    expect(MAX_DOC_BYTES + saved.historyBytes + saved.snapshotsPerDiagram * perSnapshot + 64 * 1024).toBeLessThan(saved.backupBytes);
+  });
+
   it("fills a diagram's history up to its count, then says to start a fresh one", async () => {
     LIMITS.snapshotsPerDiagram = 2;
     const email = "lim-count@example.com";
@@ -27,7 +34,7 @@ describe("limits", () => {
     for (const label of ["one", "two"]) expect((await call.post(email, `/api/diagrams/${d.id}/snapshots`, { label, doc: doc() })).status).toBe(201);
     const full = await call.post(email, `/api/diagrams/${d.id}/snapshots`, { label: "three", doc: doc() });
     expect(full.status).toBe(409);
-    expect(full.body.error).toMatch(/^This diagram's history is full \(at most 2 snapshots and 20 MB\)\. Make a copy of the diagram/);
+    expect(full.body.error).toMatch(/^This diagram's history is full \(at most 2 snapshots and 8 MB\)\. Make a copy of the diagram/);
     // A copy starts its own history.
     const copy = (await call.post(email, "/api/diagrams", { workspace: personal(email), from: d.id })).body;
     expect((await call.post(email, `/api/diagrams/${copy.id}/snapshots`, { label: "fresh", doc: doc() })).status).toBe(201);
@@ -83,7 +90,7 @@ describe("limits", () => {
   it("refuses to export a workspace too large to build in one file", async () => {
     const email = "lim-export@example.com";
     await diagram(email);
-    LIMITS.exportBytes = 10;
+    LIMITS.backupBytes = 10;
     const res = await call.get(email, `/api/workspaces/${personal(email)}/export`);
     expect(res.status).toBe(413);
     expect(res.body.error).toMatch(/^This workspace is too large to export in one file/);

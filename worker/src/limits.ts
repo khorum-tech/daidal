@@ -8,15 +8,25 @@ import { HttpError } from "./http";
 export const LIMITS = {
   /** Snapshots one diagram's history may hold. */
   snapshotsPerDiagram: 200,
-  /** Their documents together, in bytes: the history list returns every one, so this bounds that response. */
-  historyBytes: 20 * 1024 * 1024,
+  /**
+   * Their documents together, in bytes: the history list returns every one, so this bounds that response. With the
+   * diagram itself (1 MB at most) it stays inside one backup file, so any diagram the app keeps can be exported and
+   * imported again (limits.test.ts checks the sum).
+   */
+  historyBytes: 8 * 1024 * 1024,
   /** Diagrams one person may own. */
   diagramsPerPerson: 1000,
   /** Workspaces one person may own, besides their personal one. */
   workspacesPerPerson: 50,
   /** People in one workspace, its owner included. */
   membersPerWorkspace: 100,
-  /** The most a workspace export builds in memory, in bytes (a Worker has 128 MB). */
+  /**
+   * A backup file, in bytes: the most an import reads, and so the most a workspace export may send, so every export
+   * can be imported again. An import holds the file, its parsed form and the rows built from it at once, several
+   * times the file's size, and a Worker has 128 MB.
+   */
+  backupBytes: 10 * 1024 * 1024,
+  /** The most an account export builds in memory, in bytes. Its workspaces import one at a time. */
   exportBytes: 64 * 1024 * 1024,
   /** Changes a minute through a browser or OAuth sign-in (tokens have their own 120, in tokens.ts). */
   writesPerMinute: 300,
@@ -57,10 +67,10 @@ export async function checkHistoryRoom(db: D1Database, diagram: string, adding: 
 }
 
 /** A 409 when a history of [snapshots] snapshots and [bytes] bytes would be over the limits. */
-export function historyFits(snapshots: number, bytes: number, what = "This diagram's history"): void {
+export function historyFits(snapshots: number, bytes: number, what = "This diagram's history", status = 409): void {
   if (snapshots > LIMITS.snapshotsPerDiagram || bytes > LIMITS.historyBytes) {
     throw new HttpError(
-      409,
+      status,
       `${what} is full (at most ${LIMITS.snapshotsPerDiagram} snapshots and ${mb(LIMITS.historyBytes)}). Make a copy of the diagram to start a fresh history.`,
     );
   }
@@ -88,7 +98,10 @@ export async function checkMemberRoom(db: D1Database, workspace: string): Promis
   if (members >= LIMITS.membersPerWorkspace) throw new HttpError(409, `A workspace can have at most ${LIMITS.membersPerWorkspace} members.`);
 }
 
-/** A 413 when [workspace]'s diagrams and history are too big to export in one file. */
+/**
+ * A 413 when [workspace]'s diagrams and history alone are more than one backup file holds, before the export builds
+ * anything. The file itself is measured again once it is built (importer.ts).
+ */
 export async function checkExportSize(db: D1Database, workspace: string): Promise<void> {
   const size = await count(
     db,
@@ -96,9 +109,15 @@ export async function checkExportSize(db: D1Database, workspace: string): Promis
           + (SELECT COALESCE(SUM(LENGTH(CAST(s.doc AS BLOB))), 0) FROM snapshots s JOIN diagrams d ON d.id = s.diagram_id WHERE d.workspace_id = ?1) AS n`,
     workspace,
   );
-  if (size > LIMITS.exportBytes) {
-    throw new HttpError(413, `This workspace is too large to export in one file (${mb(size)}); move some diagrams to another workspace first.`);
-  }
+  if (size > LIMITS.backupBytes) throw tooLargeToExport(size);
+}
+
+/** The 413 for a workspace export of [size] bytes, over what one backup file holds. */
+export function tooLargeToExport(size: number): HttpError {
+  return new HttpError(
+    413,
+    `This workspace is too large to export in one file (${(size / MB).toFixed(1)} MB; a backup holds at most ${mb(LIMITS.backupBytes)}); move some diagrams to another workspace first.`,
+  );
 }
 
 /**
