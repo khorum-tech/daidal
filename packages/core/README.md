@@ -88,6 +88,10 @@ dry run unless *Publish* is ticked; by hand it refuses a version npm already has
 [trusted publisher](https://docs.npmjs.com/trusted-publishers), with an OIDC token GitHub mints for this repository and
 this workflow file alone.
 
+After a real publish it also shows the new version on [khorum.org](https://khorum.org), through public-cicd's
+`website-version-update.yml`. That needs nothing here beyond the org's version app (`APP_ID` and
+`VERSION_BOT_PRIVATE_KEY`); without it the site keeps the old version and the publish still succeeds.
+
 npm only attaches a trusted publisher to a package it already knows, so before the first run, once, from a laptop:
 
 1. The `khorum` npm organisation has to exist, and your npm account needs two-factor authentication on.

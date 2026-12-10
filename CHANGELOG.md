@@ -129,6 +129,23 @@ All notable changes to Daidal. The format follows [Keep a Changelog](https://kee
   skope.khorum-oss.org and skope-stage.khorum-oss.org, still answer.
 
 ### Fixed
+- **Stage deploys only a commit whose tests passed.** A PR's tests ran on GitHub's merge with `main` while stage
+  deployed the PR's head, and releasing a hold by hand put the latest PR on stage without checking its tests. Tests now
+  run on the PR's head, stage deploys that same commit, and a release deploys only a head with a passing test run. The
+  core version check now compares a PR with where it left `main`. Core is unchanged.
+- **Unsaved changes survive a save conflict.** When someone else saved first, the editor stopped counting its own
+  refused change as unsaved, and **Load the latest** replaced it. The strip now offers **Keep mine as a copy** (a new
+  diagram beside it, which opens) or **Discard mine and load theirs**; leaving or reloading in the meantime asks
+  first. Core is unchanged.
+- **A session ends when its person leaves the allow-list.** The sign-in page checked `DAIDAL_AUTH_ALLOW` only when
+  someone signed in, so taking them off the list (or turning their provider off) left their session working for up to
+  30 days. Every request now checks again, and ends a session that no longer qualifies. Core is unchanged.
+- **Every backup that exports can be imported again.** A workspace export allowed 64 MB while an import read 10 MB,
+  and a document near the 1 MB limit was too big for the import's statements, so a backup could download and then
+  fail to restore. An export is now measured as the file it sends and refused (413) over the 10 MB an import reads,
+  or when a history is over the limits an import checks; an import writes a row too large to share a statement on
+  its own. So one diagram always fits a backup, a diagram's history now holds 8 MB instead of 20 MB (still 200
+  snapshots). The account export (Download my data) keeps its 64 MB. Core is unchanged.
 - **The docs' pictures load without the page jumping** (issue #95). Each picture now has its width and height, so
   the page keeps its room before it arrives instead of shifting the text down as each one loads. They decode off the
   main thread, all but a page's first wait until they're near the screen, and browsers keep them a day instead of

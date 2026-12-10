@@ -4,7 +4,7 @@ import { HttpError, isPlainObject, json, readJson } from "./http";
 import { slug } from "@khorum/daidal-core/model";
 import { summaryText } from "./summary";
 import { customTypeOf, MAX_TYPES } from "./types";
-import { checkDiagramRoom, checkExportSize, checkWorkspaceRoom, historyFits } from "./limits";
+import { checkDiagramRoom, checkExportSize, checkWorkspaceRoom, historyFits, LIMITS, tooLargeToExport } from "./limits";
 import { requireMember } from "./workspaces";
 
 /**
@@ -27,11 +27,12 @@ import { requireMember } from "./workspaces";
 export const BACKUP_FORMAT = "daidal-backup";
 /** What backups were called before the rename; import still reads them. */
 const LEGACY_BACKUP_FORMATS: readonly unknown[] = ["skope-backup"];
-const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
-// One bound parameter may be at most 2 MB in D1; rows go in as JSON arrays chunked well below that.
+// One bound parameter may be at most 2 MB in D1; rows go in as JSON arrays chunked well below that. A row too big for
+// a chunk (a document near 1 MB grows when it is escaped inside the array) goes in on its own, its values bound one by one.
 const MAX_CHUNK_BYTES = 900_000;
-// D1 allows a limited number of statements in one request.
-const MAX_STATEMENTS = 45;
+// A batch counts as one query against D1's per-request limit, but the whole batch must finish in 30 seconds. A backup
+// file's rows take at most about 50 statements (limits.backupBytes, escaped and chunked); the rest is two per workspace.
+const MAX_STATEMENTS = 100;
 const FILE_ID = /^[A-Za-z0-9._:-]{1,100}$/;
 const encoder = new TextEncoder();
 
@@ -88,10 +89,13 @@ const fileId = (value: unknown, what: string): string => {
   return value;
 };
 
-/** `INSERT … SELECT … FROM json_each(?N)` over [rows], split so no array passes the chunk size. The array is always the last value. */
-function chunked(db: D1Database, sql: string, leading: unknown[], rows: object[]): D1PreparedStatement[] {
+/**
+ * `INSERT … SELECT … FROM json_each(?N)` over [rows], split so no array passes the chunk size. The array is always the
+ * last value. A row too big for any chunk goes through [one] instead, a statement of its own, in the same place.
+ */
+function chunked<T extends object>(db: D1Database, sql: string, leading: unknown[], rows: T[], one?: (row: T) => D1PreparedStatement): D1PreparedStatement[] {
   const statements: D1PreparedStatement[] = [];
-  let chunk: object[] = [];
+  let chunk: T[] = [];
   let bytes = 0;
   const flush = () => {
     if (chunk.length) statements.push(db.prepare(sql).bind(...leading, JSON.stringify(chunk)));
@@ -100,7 +104,12 @@ function chunked(db: D1Database, sql: string, leading: unknown[], rows: object[]
   };
   for (const row of rows) {
     const size = encoder.encode(JSON.stringify(row)).length + 1;
-    if (size > MAX_CHUNK_BYTES) throw new HttpError(400, "a diagram or snapshot is too large to import");
+    if (size > MAX_CHUNK_BYTES) {
+      if (!one) throw new HttpError(400, "a diagram or snapshot is too large to import");
+      flush();
+      statements.push(one(row));
+      continue;
+    }
     if (bytes + size > MAX_CHUNK_BYTES) flush();
     chunk.push(row);
     bytes += size;
@@ -127,7 +136,7 @@ async function checkImportRoom(db: D1Database, email: string, diagrams: PlannedD
 }
 
 export async function importWorkspaces(db: D1Database, email: string, request: Request, now: number): Promise<Response> {
-  const file = await readJson(request, MAX_IMPORT_BYTES);
+  const file = await readJson(request, LIMITS.backupBytes);
   if (!isPlainObject(file) || (file.format !== BACKUP_FORMAT && !LEGACY_BACKUP_FORMATS.includes(file.format))) throw new HttpError(400, "this isn't a Daidal backup file");
   if (file.version !== 1) throw new HttpError(400, "this Daidal backup is from a newer version");
   const workspaces = list(file.workspaces, "workspaces");
@@ -242,6 +251,10 @@ export async function importWorkspaces(db: D1Database, email: string, request: R
       `INSERT INTO diagrams (id, workspace_id, owner_email, name, group_name, doc, summary, updated_at) SELECT ${cols(["id", "workspace_id"])}, ?1, ${cols(["name", "group_name", "doc", "summary", "updated_at"])} FROM json_each(?2)`,
       [email],
       diagrams,
+      d =>
+        db
+          .prepare("INSERT INTO diagrams (id, workspace_id, owner_email, name, group_name, doc, summary, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(d.id, d.workspace_id, email, d.name, d.group_name, d.doc, d.summary, d.updated_at),
     ),
     // Every diagram exists by now, so a follower's lead_id always has a row to point at.
     ...chunked(
@@ -257,6 +270,10 @@ export async function importWorkspaces(db: D1Database, email: string, request: R
       `INSERT INTO snapshots (id, diagram_id, label, author_email, doc, created_at) SELECT ${cols(["id", "diagram_id", "label"])}, ?1, ${cols(["doc", "created_at"])} FROM json_each(?2)`,
       [email],
       snapshots,
+      s =>
+        db
+          .prepare("INSERT INTO snapshots (id, diagram_id, label, author_email, doc, created_at) VALUES (?, ?, ?, ?, ?, ?)")
+          .bind(s.id, s.diagram_id, s.label, email, s.doc, s.created_at),
     ),
     // A personal workspace may have types already; the file's take their place.
     ...chunked(
@@ -273,15 +290,27 @@ export async function importWorkspaces(db: D1Database, email: string, request: R
   return json({ workspaces: summary }, 201);
 }
 
-/** `GET /api/workspaces/:id/export`: the workspace as a `daidal-backup` that import reads back. */
+/**
+ * `GET /api/workspaces/:id/export`: the workspace as a `daidal-backup` that import reads back. It is refused, rather
+ * than sent, when the import would refuse it for its size: the file must fit what an import reads, and each history
+ * the limits an import checks, so every export that succeeds can be restored.
+ */
 export async function exportWorkspace(db: D1Database, workspace: string, email: string): Promise<Response> {
   await requireMember(db, workspace, email);
   await checkExportSize(db, workspace);
-  return json({ format: BACKUP_FORMAT, version: 1, workspaces: [await workspaceBackup(db, workspace, email)] });
+  const backup = await workspaceBackup(db, workspace, email);
+  for (const d of backup.diagrams as { name: string; snapshots: { doc: unknown }[] }[]) {
+    const bytes = d.snapshots.reduce((sum, s) => sum + encoder.encode(JSON.stringify(s.doc)).length, 0);
+    historyFits(d.snapshots.length, bytes, `The history of "${d.name}"`, 413);
+  }
+  const text = JSON.stringify({ format: BACKUP_FORMAT, version: 1, workspaces: [backup] });
+  const size = encoder.encode(text).length;
+  if (size > LIMITS.backupBytes) throw tooLargeToExport(size);
+  return new Response(text, { headers: { "content-type": "application/json", "cache-control": "no-store" } });
 }
 
 /** One workspace as a `daidal-backup` file holds it: its diagrams, their history, who follows whom, and its types. */
-export async function workspaceBackup(db: D1Database, workspace: string, email: string): Promise<Record<string, unknown>> {
+export async function workspaceBackup(db: D1Database, workspace: string, email: string): Promise<{ diagrams: Record<string, unknown>[] } & Record<string, unknown>> {
   const [ws, rows, snaps, types] = await db.batch<Record<string, string | number | null>>([
     db.prepare("SELECT id, name, owner_email FROM workspaces WHERE id = ?").bind(workspace),
     db.prepare("SELECT id, name, group_name, doc, updated_at, lead_id, synced_snapshot_id, paused, decided FROM diagrams WHERE workspace_id = ? ORDER BY updated_at, rowid").bind(workspace),

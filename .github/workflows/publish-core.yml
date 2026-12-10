@@ -16,6 +16,10 @@ name: publish-core
 # lets it publish because the package names this repository and this workflow file (publish-core.yml) as its trusted
 # publisher. npm only attaches a trusted publisher to a package it already has, so the very first record comes from a
 # laptop, once: scripts/bootstrap-core.sh, described under Publishing in packages/core/README.md.
+#
+# After a publish, the website job shows the new version on khorum.org: public-cicd's website-version-update.yml
+# sets it in khorum-website's apps.yaml, using the khorum version GitHub App (org variable APP_ID and org secret
+# VERSION_BOT_PRIVATE_KEY). It never fails this workflow; without the app it leaves a notice.
 on:
   # After deploy.yml; the job below only goes on for a successful run of a push to main.
   workflow_run:
@@ -43,6 +47,10 @@ jobs:
       github.event.workflow_run.head_sha == github.sha)
     runs-on: ubuntu-latest
     concurrency: publish-core
+    outputs:
+      published: ${{ steps.publish.outcome == 'success' }}
+      name: ${{ steps.package.outputs.name }}
+      version: ${{ steps.package.outputs.version }}
     permissions:
       contents: read
       # The OIDC token npm trusted publishing signs in with, and provenance: the package says which run built it.
@@ -91,6 +99,18 @@ jobs:
         name: What would be published
         run: npm pack --dry-run ./packages/core/dist
       - if: steps.package.outputs.new == 'true' && (github.event_name == 'workflow_run' || inputs.publish)
+        id: publish
         name: Publish ${{ steps.package.outputs.name }}@${{ steps.package.outputs.version }}
         # Authenticates with the OIDC token `id-token: write` above lets it mint; there is no npm secret to set.
         run: npm publish ./packages/core/dist --provenance --access public
+
+  website:
+    # Shows the version just published on khorum.org. Only after a real publish, never a dry run.
+    needs: publish
+    if: needs.publish.outputs.published == 'true'
+    uses: khorum-tech/public-cicd/.github/workflows/website-version-update.yml@main
+    with:
+      registry: npm
+      packages: ${{ needs.publish.outputs.name }}
+      version: ${{ needs.publish.outputs.version }}
+    secrets: inherit

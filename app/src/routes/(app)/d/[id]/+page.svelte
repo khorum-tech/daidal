@@ -925,9 +925,30 @@
 		return manyMode || multi ? stopPicking : null;
 	}
 	// Don't let a change go unsaved by leaving: save it on the way to another page, and ask before a reload or close.
-	beforeNavigate(() => {
+	// After a conflict the working copy can't be saved here: leaving would lose it, so going elsewhere in the app asks first.
+	beforeNavigate(nav => {
 		if (working.saver.state === 'pending' && !deleted) void working.saver.flush();
+		if (working.saver.state === 'conflict' && !deleted && !keepingCopy && nav.type !== 'leave' && !confirm('Your changes to this diagram couldn’t be saved. Leave and lose them?')) nav.cancel();
 	});
+	/**
+	 * Someone else saved this diagram first, so the working copy can't be saved over it. Keep it as a new diagram
+	 * beside this one (and open it), or discard it on purpose and load theirs; nothing replaces it otherwise.
+	 */
+	let keepingCopy = false;
+	async function keepMine() {
+		keepingCopy = true;
+		const suffix = ' (my changes)';
+		try {
+			await copy({ workspace: data.diagram.workspaceId, name: working.name.slice(0, 100 - suffix.length) + suffix, follow: false });
+		} catch (e) {
+			notify(`Couldn’t save a copy: ${e instanceof Error ? e.message : 'try again'}`);
+		} finally {
+			keepingCopy = false;
+		}
+	}
+	function discardMine() {
+		void invalidateAll();
+	}
 
 	// The diagram as a whole: rename, copy, delete, snapshot.
 	let deleted = false;
@@ -1279,7 +1300,9 @@
 			{:else if working.saver.state === 'error'}
 				Couldn't save · <button type="button" class="link" onclick={() => working.saver.flush()}>Try again</button>
 			{:else if working.saver.state === 'conflict'}
-				{narrow ? 'Changed elsewhere' : 'This diagram changed somewhere else'} · <button type="button" class="link" onclick={() => invalidateAll()}>Load the latest</button>
+				{narrow ? 'Changed elsewhere' : 'This diagram changed somewhere else, so your changes aren’t saved'} ·
+				<button type="button" class="link" onclick={keepMine}>{narrow ? 'Keep a copy' : 'Keep mine as a copy'}</button> ·
+				<button type="button" class="link" onclick={discardMine}>{narrow ? 'Discard mine' : 'Discard mine and load theirs'}</button>
 			{:else if replayed}
 				{narrow ? 'Replaying' : 'Replaying history: go back to the working copy to edit'}
 			{:else if flash && !narrow}

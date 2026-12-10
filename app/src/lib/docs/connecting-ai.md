@@ -61,7 +61,7 @@ A node an assistant adds is placed and named the way the editor would, and its t
 - Make more than 120 changes a minute through a token.
 - Pass anyone's email to the AI: owners and authors come back as "you" or "another member".
 
-If you have the diagram open while an assistant changes it, the strip above the canvas says it changed somewhere else, and offers to load the latest.
+If you have the diagram open while an assistant changes it, your next edit there can't be saved over it: the strip above the canvas says it changed somewhere else, and offers to keep your changes as a copy or discard them and load the latest.
 
 ## Things to ask
 

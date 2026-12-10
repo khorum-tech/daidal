@@ -45,7 +45,7 @@ export async function exportAccount(db: D1Database, email: string, now: number):
     version: 1,
     exportedAt: iso(now),
     profile: { email: user.email, name: user.name, title: user.title, settings: user.settings, createdAt: iso(created.results[0]?.created_at) },
-    // The same shape as a workspace backup, so this part can be imported as it is.
+    // The same shape as a workspace backup, though unlike a workspace export it may be bigger than one import reads (limits.ts).
     backup: { format: BACKUP_FORMAT, version: 1, workspaces },
     memberOf: memberOf.results.map(w => w.name),
     accessTokens: tokens.results.map(t => ({

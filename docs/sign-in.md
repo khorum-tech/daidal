@@ -73,6 +73,8 @@ days). It holds a random 256-bit token; Daidal stores only its SHA-256 hash, wit
 - **Sign out** (your initial → **Sign out**) ends this browser's session on the server at once.
 - **Sign out everywhere** (`DELETE /api/me/sessions`) ends all of your sessions. Personal access tokens can't call it.
 - **Delete my account** ends every session and forgets your linked sign-ins.
+- **Taking someone off `DAIDAL_AUTH_ALLOW`, or turning their provider off**, ends their sessions the next time
+  they're used: each request checks the list and the provider again, not only the sign-in.
 
 A sign-in in progress keeps its `state`, PKCE verifier, nonce and return address for ten minutes (`sign_in_states`,
 by the hash of `state`, with `state` itself in a `__Host-daidal-signin` cookie), and is used once: a callback link

@@ -31,4 +31,4 @@ A workspace's diagrams can be filed under **groups**: a C4 set, a service, a tea
 
 ## Backups
 
-**Export a backup** (in Manage) downloads the workspace as one file: its diagrams with their groups, their snapshots, which follows which, and its types (not its members). **Import a backup…** on the home screen turns each workspace in a file into a new one of yours. A workspace over 64 MB with its history is too big for one file: move some diagrams to another workspace and export each.
+**Export a backup** (in Manage) downloads the workspace as one file: its diagrams with their groups, their snapshots, which follows which, and its types (not its members). **Import a backup…** on the home screen turns each workspace in a file into a new one of yours. A backup file holds up to 10 MB, the most an import reads, so every backup that exports can be imported again. A workspace bigger than that with its history is too big for one file: move some diagrams to another workspace and export each.
