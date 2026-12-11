@@ -17,7 +17,7 @@
 	"devDependencies": {
 		"@fontsource/inter": "^5.3.0",
 		"@khorum/daidal-core": "file:../packages/core",
-		"@storybook/addon-a11y": "^10.6.7",
+		"@storybook/addon-a11y": "^11.0.3",
 		"@storybook/addon-docs": "^10.6.7",
 		"@storybook/addon-svelte-csf": "^5.1.6",
 		"@storybook/sveltekit": "^10.6.7",
