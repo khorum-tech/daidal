@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import TemplatePicker from './TemplatePicker.svelte';
 
 	const { Story } = defineMeta({ title: 'Home/Template picker', component: TemplatePicker, args: { picked: null, examples: false } });

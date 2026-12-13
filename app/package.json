@@ -19,7 +19,6 @@
 		"@khorum/daidal-core": "file:../packages/core",
 		"@storybook/addon-a11y": "^11.0.4",
 		"@storybook/addon-docs": "^11.0.4",
-		"@storybook/addon-svelte-csf": "^5.1.6",
 		"@storybook/sveltekit": "^11.0.4",
 		"@sveltejs/adapter-static": "^4.0.1",
 		"@sveltejs/kit": "^3.5.2",
