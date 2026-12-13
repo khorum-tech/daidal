@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import type { ComponentProps } from 'svelte';
 	import DiagramCard from './DiagramCard.svelte';
 	import { SAMPLE } from '@khorum/daidal-core/fixtures';

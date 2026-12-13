@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import TagManager from './TagManager.svelte';
 	import { toScene } from '@khorum/daidal-core/model';
 	import { SAMPLE } from '@khorum/daidal-core/fixtures';
