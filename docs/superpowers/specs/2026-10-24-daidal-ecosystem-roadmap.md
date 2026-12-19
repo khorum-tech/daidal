@@ -163,6 +163,13 @@ rendered SVGs next to their sources.
 
 ### Step 5: Confluence
 
+The plan in `2026-12-18-confluence-plugin-plan.md` (#107) supersedes the v0/v1 split below: v0 bundles core in the
+macro's Custom UI and reads the config from a code block in a bodied macro (a Forge macro body is rich text, not
+plain text), so it needs no Daidal backend; linking a hosted diagram comes second and needs an answer for auth
+behind Access first.
+
+The original sketch:
+
 Cloud first, as a Forge app with a custom macro:
 
 - Macro body: a `.daidal.yaml` document. Config fields: view, theme.
