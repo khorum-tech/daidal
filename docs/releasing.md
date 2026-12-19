@@ -13,6 +13,17 @@ workflow, which publishes a new version after the prod deploy that ships it; a r
 Add a line under `## [Unreleased]` in `CHANGELOG.md` in the pull request that makes the change, under **Added**,
 **Changed**, **Fixed** or **Removed**. Write it for someone using Daidal, not for someone reading the diff.
 
+## Updating dependencies
+
+Dependabot opens no update pull requests; dependencies move on in one pull request when someone asks for it, and
+the weekly security scan (`.github/workflows/security-scan.yml`) reports known vulnerabilities meanwhile.
+
+- Move the root's and the app's npm packages together: each pins Playwright to an exact version and they share one
+  Chromium in CI, so a pull request that moves only one of them can't pass.
+- Leave TypeScript on its current major until SvelteKit and svelte-check accept the next one (`npm ci` fails
+  otherwise).
+- Workflow actions are pinned by commit; move them to the new release's commit and keep the version in the comment.
+
 ## Cut a release
 
 ```sh
