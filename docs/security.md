@@ -106,4 +106,5 @@ Check these when setting up a site, and after any change in Cloudflare:
 - **Zone:** HSTS on (SSL/TLS → Edge Certificates).
 - **GitHub:** prod's Cloudflare token is in the `Prod` environment, limited to `main`; stage has its own
   (`STAGE_CLOUDFLARE_*`), ideally in a separate Cloudflare account (`docs/stage.md` → *Tokens*). Actions are pinned
-  by commit and kept current by Dependabot (`.github/dependabot.yml`).
+  by commit and moved on by hand (`docs/releasing.md` → *Updating dependencies*); Dependabot opens no update pull
+  requests, and the weekly security scan reports known vulnerabilities.

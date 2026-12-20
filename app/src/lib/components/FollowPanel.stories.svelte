@@ -1,5 +1,5 @@
 <script module lang="ts">
-	import { defineMeta } from '@storybook/addon-svelte-csf';
+	import { defineMeta } from '@storybook/sveltekit';
 	import FollowPanel from './FollowPanel.svelte';
 	import { pending } from '../diagram/review';
 	import { SAMPLE } from '@khorum/daidal-core/fixtures';
