@@ -17,10 +17,11 @@ export const env = {
   ACCESS_TEAM_DOMAIN: "https://test-team.cloudflareaccess.com",
   ACCESS_AUD: "test-aud",
   TEST_MIGRATIONS: migrations.map(m => ({ name: m.name, queries: [m.sql] })),
-  ASSETS: { fetch: async () => new Response("not found", { status: 404 }) },
+  ASSETS: { fetch: () => Promise.resolve(new Response("not found", { status: 404 })) },
 } as unknown as Cloudflare.Env;
 
-export async function applyD1Migrations(target: D1Database, list: D1Migration[]): Promise<void> {
+export function applyD1Migrations(target: D1Database, list: D1Migration[]): Promise<void> {
   const own: Migration[] = list.map(m => ({ name: m.name, sql: m.queries.join(";\n") }));
   migrate(target as unknown as SqliteD1, own);
+  return Promise.resolve();
 }

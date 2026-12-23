@@ -37,6 +37,15 @@ const meta = (changes = 0, lastRowId = 0, duration = 0) => ({
   changes,
 });
 
+/** Runs [work] now and hands back its result as D1 does, as a promise that rejects rather than a throw. */
+function settle<T>(work: () => T): Promise<T> {
+  try {
+    return Promise.resolve(work());
+  } catch (e) {
+    return Promise.reject(e instanceof Error ? e : new Error(String(e)));
+  }
+}
+
 class Statement {
   constructor(
     private readonly db: SqliteD1,
@@ -45,29 +54,33 @@ class Statement {
   ) {}
 
   bind(...values: unknown[]): Statement {
-    return new Statement(this.db, this.sql, values.map(sqlValue));
+    return new Statement(this.db, this.sql, values.map((value, index) => sqlValue(value, index)));
   }
 
   private statement(): StatementSync {
     return this.db.sqlite.prepare(this.sql);
   }
 
-  async first<T = Record<string, unknown>>(column?: string): Promise<T | null> {
-    const row = this.statement().get(...this.params) as Record<string, unknown> | undefined;
-    if (!row) return null;
-    if (column === undefined) return rowOut(row) as T;
-    if (!(column in row)) throw new Error(`D1_COLUMN_NOTFOUND: Column not found (${column})`);
-    return rowOut(row)[column] as T;
+  first<T = Record<string, unknown>>(column?: string): Promise<T | null> {
+    return settle(() => {
+      const row = this.statement().get(...this.params) as Record<string, unknown> | undefined;
+      if (!row) return null;
+      if (column === undefined) return rowOut(row) as T;
+      if (!(column in row)) throw new Error(`D1_COLUMN_NOTFOUND: Column not found (${column})`);
+      return rowOut(row)[column] as T;
+    });
   }
 
-  async all<T = Record<string, unknown>>(): Promise<{ results: T[]; success: true; meta: ReturnType<typeof meta> }> {
-    const started = performance.now();
-    const rows = this.statement().all(...this.params) as Record<string, unknown>[];
-    return { results: rows.map(rowOut) as T[], success: true, meta: meta(0, 0, performance.now() - started) };
+  all<T = Record<string, unknown>>(): Promise<{ results: T[]; success: true; meta: ReturnType<typeof meta> }> {
+    return settle(() => {
+      const started = performance.now();
+      const rows = this.statement().all(...this.params) as Record<string, unknown>[];
+      return { results: rows.map(row => rowOut(row)) as T[], success: true as const, meta: meta(0, 0, performance.now() - started) };
+    });
   }
 
-  async run<T = Record<string, unknown>>(): Promise<{ results: T[]; success: true; meta: ReturnType<typeof meta> }> {
-    return this.runNow<T>();
+  run<T = Record<string, unknown>>(): Promise<{ results: T[]; success: true; meta: ReturnType<typeof meta> }> {
+    return settle(() => this.runNow<T>());
   }
 
   /** `run` without the promise, for `batch`, which has to stay inside one synchronous transaction. */
@@ -77,17 +90,19 @@ class Statement {
     // A statement that returns rows (SELECT, or a write with RETURNING) gives them back, as D1's run does.
     if (statement.columns().length > 0) {
       const rows = statement.all(...this.params) as Record<string, unknown>[];
-      return { results: rows.map(rowOut) as T[], success: true, meta: meta(0, 0, performance.now() - started) };
+      return { results: rows.map(row => rowOut(row)) as T[], success: true, meta: meta(0, 0, performance.now() - started) };
     }
     const { changes, lastInsertRowid } = statement.run(...this.params);
     return { results: [], success: true, meta: meta(Number(changes), Number(lastInsertRowid), performance.now() - started) };
   }
 
-  async raw<T = unknown[]>(options?: { columnNames?: boolean }): Promise<T[]> {
-    const statement = this.statement();
-    const names = statement.columns().map(c => c.name);
-    const rows = (statement.all(...this.params) as Record<string, unknown>[]).map(row => names.map(n => rowOut(row)[n]));
-    return (options?.columnNames ? [names, ...rows] : rows) as T[];
+  raw<T = unknown[]>(options?: { columnNames?: boolean }): Promise<T[]> {
+    return settle(() => {
+      const statement = this.statement();
+      const names = statement.columns().map(c => c.name);
+      const rows = (statement.all(...this.params) as Record<string, unknown>[]).map(row => names.map(n => rowOut(row)[n]));
+      return (options?.columnNames ? [names, ...rows] : rows) as T[];
+    });
   }
 }
 
@@ -107,22 +122,26 @@ export class SqliteD1 {
   }
 
   /** Every statement, or none: one transaction, rolled back on the first error. */
-  async batch<T = Record<string, unknown>>(statements: Statement[]) {
-    this.sqlite.exec("BEGIN");
-    try {
-      const out = statements.map(s => s.runNow<T>());
-      this.sqlite.exec("COMMIT");
-      return out;
-    } catch (e) {
-      this.sqlite.exec("ROLLBACK");
-      throw e;
-    }
+  batch<T = Record<string, unknown>>(statements: Statement[]) {
+    return settle(() => {
+      this.sqlite.exec("BEGIN");
+      try {
+        const out = statements.map(s => s.runNow<T>());
+        this.sqlite.exec("COMMIT");
+        return out;
+      } catch (e) {
+        this.sqlite.exec("ROLLBACK");
+        throw e;
+      }
+    });
   }
 
-  async exec(sql: string): Promise<{ count: number; duration: number }> {
-    const started = performance.now();
-    this.sqlite.exec(sql);
-    return { count: sql.split(";").filter(s => s.trim()).length, duration: performance.now() - started };
+  exec(sql: string): Promise<{ count: number; duration: number }> {
+    return settle(() => {
+      const started = performance.now();
+      this.sqlite.exec(sql);
+      return { count: sql.split(";").filter(s => s.trim()).length, duration: performance.now() - started };
+    });
   }
 
   close(): void {

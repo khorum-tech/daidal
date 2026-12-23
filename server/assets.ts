@@ -39,12 +39,13 @@ export function parseHeaders(text: string): Rule[] {
   for (const line of text.split("\n")) {
     if (!line.trim() || line.trim().startsWith("#")) continue;
     if (!/^\s/.test(line)) {
-      const source = line.trim().replace(/[.+?^${}()|[\]\\]/g, "\\$&").replaceAll("*", ".*");
+      const source = line.trim().replace(/[.+?^${}()|[\]\\]/g, String.raw`\$&`).replaceAll("*", ".*");
       rules.push({ pattern: new RegExp(`^${source}$`), headers: [] });
       continue;
     }
     const at = line.indexOf(":");
-    if (at > 0 && rules.length) rules[rules.length - 1].headers.push([line.slice(0, at).trim(), line.slice(at + 1).trim()]);
+    const last = rules.at(-1);
+    if (at > 0 && last) last.headers.push([line.slice(0, at).trim(), line.slice(at + 1).trim()]);
   }
   return rules;
 }
@@ -85,7 +86,7 @@ export function assetsFrom(root: string): Assets {
       } catch {
         return new Response("not found", { status: 404 });
       }
-      if (path.split("/").some(part => part === "..") || path.includes("\0") || path.endsWith("/_headers")) {
+      if (path.split("/").includes("..") || path.includes("\0") || path.endsWith("/_headers")) {
         return new Response("not found", { status: 404 });
       }
       if (path.endsWith("/")) {

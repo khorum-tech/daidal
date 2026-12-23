@@ -102,7 +102,9 @@ function baseUrl(env: Env, raw: unknown): string {
   const http = url.protocol === "http:" && env.DAIDAL_SYNC_ALLOW_HTTP === "true";
   if (url.protocol !== "https:" && !http) throw new HttpError(400, "url must start with https://");
   if (url.username || url.password || url.search || url.hash) throw new HttpError(400, "url must be the instance's address alone");
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+  let path = url.pathname;
+  while (path.endsWith("/")) path = path.slice(0, -1);
+  return `${url.origin}${path}`;
 }
 
 async function call(remote: Remote, method: string, path: string, body?: unknown): Promise<Record<string, unknown> | Record<string, unknown>[]> {
@@ -313,14 +315,117 @@ interface ItemRow {
   remote_rev: number;
 }
 
+/** What one sync needs as it goes through the diagrams. */
+interface SyncRun {
+  db: D1Database;
+  remote: Remote;
+  link: LinkRow;
+  email: string;
+  now: number;
+  push: boolean;
+  pull: boolean;
+}
+
+/** Remembers the revisions each side had when they last matched. */
+function remember(run: SyncRun, diagram: string, remoteDiagram: string, localRev: number, remoteRev: number) {
+  return run.db
+    .prepare(
+      "INSERT INTO sync_items (link_id, diagram_id, remote_diagram_id, local_rev, remote_rev) VALUES (?, ?, ?, ?, ?) " +
+        "ON CONFLICT (link_id, diagram_id) DO UPDATE SET remote_diagram_id = excluded.remote_diagram_id, local_rev = excluded.local_rev, remote_rev = excluded.remote_rev",
+    )
+    .bind(run.link.id, diagram, remoteDiagram, localRev, remoteRev)
+    .run();
+}
+
+/** Runs one diagram's step; a refusal from either side becomes that diagram's result instead of stopping the sync. */
+async function attempt(diagram: string, name: string, step: () => Promise<Outcome>): Promise<Outcome> {
+  try {
+    return await step();
+  } catch (e) {
+    if (e instanceof RemoteError && e.status === 409) return { diagram, name, result: "conflict", reason: "it was saved on the remote during the sync" };
+    if (e instanceof HttpError && e.status === 409) return { diagram, name, result: "conflict", reason: "it was saved here during the sync" };
+    if (e instanceof RemoteError || e instanceof HttpError) return { diagram, name, result: "failed", reason: e.message };
+    throw e;
+  }
+}
+
+/** Why a diagram synced before is left alone this time, or null when one side's change should be copied across. */
+function holdBack(run: SyncRun, changedHere: boolean, changedThere: boolean): string | null {
+  if (!changedHere && !changedThere) return "unchanged";
+  if (changedHere && changedThere) return "conflict";
+  if (changedHere && !run.push) return "changed here; this link only pulls";
+  if (changedThere && !run.pull) return "changed on the remote; this link only pushes";
+  return null;
+}
+
+async function pushChange(run: SyncRun, item: ItemRow, mine: Listed, there: Listed): Promise<Outcome> {
+  const full = await asJson<Full>(getDiagram(run.db, mine.id, run.email));
+  const saved = (await call(run.remote, "PUT", `/api/diagrams/${encodeURIComponent(there.id)}`, { rev: item.remote_rev, doc: full.doc, name: full.name })) as unknown as Listed;
+  await remember(run, mine.id, there.id, full.rev, saved.rev);
+  return { diagram: mine.id, name: mine.name, result: "synced", action: "pushed" };
+}
+
+async function pullChange(run: SyncRun, item: ItemRow, mine: Listed, there: Listed): Promise<Outcome> {
+  if (mine.ownerEmail !== run.email) return { diagram: mine.id, name: mine.name, result: "skipped", reason: "only its owner can save it here" };
+  const full = (await call(run.remote, "GET", `/api/diagrams/${encodeURIComponent(there.id)}`)) as unknown as Full;
+  const saved = await saveDiagram(run.db, mine.id, run.email, local("PUT", { rev: item.local_rev, doc: full.doc, name: full.name }), run.now);
+  if (!saved.ok) throw new HttpError(saved.status, "couldn't save it here");
+  await remember(run, mine.id, there.id, ((await saved.json()) as Listed).rev, full.rev);
+  return { diagram: mine.id, name: full.name, result: "synced", action: "pulled" };
+}
+
+/** A diagram synced before: copy across whichever side changed, if the link takes changes from that side. */
+async function syncKnown(run: SyncRun, item: ItemRow, mine: Listed | undefined, there: Listed | undefined): Promise<Outcome> {
+  const name = mine?.name ?? there?.name ?? item.diagram_id;
+  if (!mine || !there) {
+    return { diagram: item.diagram_id, name, result: "skipped", reason: mine ? "it's gone from the remote workspace" : "it's gone from this workspace" };
+  }
+  const changedHere = mine.rev !== item.local_rev;
+  const reason = holdBack(run, changedHere, there.rev !== item.remote_rev);
+  if (reason === "conflict") return { diagram: mine.id, name, result: "conflict", reason: "it changed on both sides since the last sync" };
+  if (reason) return { diagram: mine.id, name, result: "skipped", reason };
+  return attempt(mine.id, name, () => (changedHere ? pushChange(run, item, mine, there) : pullChange(run, item, mine, there)));
+}
+
+/** New here: made on the remote when this link pushes. */
+async function createThere(run: SyncRun, mine: Listed): Promise<Outcome> {
+  if (!run.push) return { diagram: mine.id, name: mine.name, result: "skipped", reason: "only here; this link only pulls" };
+  return attempt(mine.id, mine.name, async () => {
+    const full = await asJson<Full>(getDiagram(run.db, mine.id, run.email));
+    const made = (await call(run.remote, "POST", "/api/diagrams", { workspace: run.link.remote_workspace_id, name: full.name, doc: full.doc })) as unknown as Listed;
+    await remember(run, mine.id, made.id, full.rev, made.rev);
+    return { diagram: mine.id, name: mine.name, result: "synced", action: "created there" };
+  });
+}
+
+/** New on the remote: made here when this link pulls. */
+async function createHere(run: SyncRun, there: Listed): Promise<Outcome> {
+  if (!run.pull) return { diagram: there.id, name: there.name, result: "skipped", reason: "only on the remote; this link only pushes" };
+  return attempt(there.id, there.name, async () => {
+    const full = (await call(run.remote, "GET", `/api/diagrams/${encodeURIComponent(there.id)}`)) as unknown as Full;
+    const made = await createDiagram(run.db, run.email, local("POST", { workspace: run.link.workspace_id, name: full.name, doc: full.doc }), run.now);
+    const row = (await made.json()) as Listed;
+    await remember(run, row.id, there.id, row.rev, full.rev);
+    return { diagram: row.id, name: full.name, result: "synced", action: "created here" };
+  });
+}
+
 /** Runs one link: every diagram on either side, each with its own result. One diagram failing doesn't stop the rest. */
 async function runLink(env: Env, remote: RemoteRow, link: LinkRow, email: string, now: number): Promise<Response> {
   const db = env.DB;
   await requireMember(db, link.workspace_id, email);
-  const r: Remote = { base: remote.base_url, token: await unseal(env, remote.token_sealed) };
+  const run: SyncRun = {
+    db,
+    remote: { base: remote.base_url, token: await unseal(env, remote.token_sealed) },
+    link,
+    email,
+    now,
+    push: link.direction !== "pull",
+    pull: link.direction !== "push",
+  };
   let theirs: Listed[];
   try {
-    theirs = await remoteList(r, link.remote_workspace_id);
+    theirs = await remoteList(run.remote, link.remote_workspace_id);
   } catch (e) {
     if (e instanceof RemoteError) throw new HttpError(502, `couldn't read the remote workspace: ${e.message}`);
     throw e;
@@ -332,105 +437,16 @@ async function runLink(env: Env, remote: RemoteRow, link: LinkRow, email: string
     .all<ItemRow>();
   const oursById = new Map(ours.map(d => [d.id, d]));
   const theirsById = new Map(theirs.map(d => [d.id, d]));
-  const push = link.direction !== "pull";
-  const pull = link.direction !== "push";
   const results: Outcome[] = [];
-
-  const remember = (diagram: string, remoteDiagram: string, localRev: number, remoteRev: number) =>
-    db
-      .prepare(
-        "INSERT INTO sync_items (link_id, diagram_id, remote_diagram_id, local_rev, remote_rev) VALUES (?, ?, ?, ?, ?) " +
-          "ON CONFLICT (link_id, diagram_id) DO UPDATE SET remote_diagram_id = excluded.remote_diagram_id, local_rev = excluded.local_rev, remote_rev = excluded.remote_rev",
-      )
-      .bind(link.id, diagram, remoteDiagram, localRev, remoteRev)
-      .run();
-
-  const failed = (diagram: string, name: string, e: unknown): Outcome => {
-    if (e instanceof RemoteError && e.status === 409) return { diagram, name, result: "conflict", reason: "it was saved on the remote during the sync" };
-    if (e instanceof HttpError && e.status === 409) return { diagram, name, result: "conflict", reason: "it was saved here during the sync" };
-    if (e instanceof RemoteError || e instanceof HttpError) return { diagram, name, result: "failed", reason: e.message };
-    throw e;
-  };
-
-  // Diagrams synced before.
   for (const item of items) {
     const mine = oursById.get(item.diagram_id);
     const there = theirsById.get(item.remote_diagram_id);
     oursById.delete(item.diagram_id);
     theirsById.delete(item.remote_diagram_id);
-    const name = mine?.name ?? there?.name ?? item.diagram_id;
-    if (!mine || !there) {
-      results.push({ diagram: item.diagram_id, name, result: "skipped", reason: mine ? "it's gone from the remote workspace" : "it's gone from this workspace" });
-      continue;
-    }
-    const changedHere = mine.rev !== item.local_rev;
-    const changedThere = there.rev !== item.remote_rev;
-    if (!changedHere && !changedThere) {
-      results.push({ diagram: mine.id, name, result: "skipped", reason: "unchanged" });
-    } else if (changedHere && changedThere) {
-      results.push({ diagram: mine.id, name, result: "conflict", reason: "it changed on both sides since the last sync" });
-    } else if (changedHere && !push) {
-      results.push({ diagram: mine.id, name, result: "skipped", reason: "changed here; this link only pulls" });
-    } else if (changedThere && !pull) {
-      results.push({ diagram: mine.id, name, result: "skipped", reason: "changed on the remote; this link only pushes" });
-    } else if (changedHere) {
-      try {
-        const full = await asJson<Full>(getDiagram(db, mine.id, email));
-        const saved = (await call(r, "PUT", `/api/diagrams/${encodeURIComponent(there.id)}`, { rev: item.remote_rev, doc: full.doc, name: full.name })) as unknown as Listed;
-        await remember(mine.id, there.id, full.rev, saved.rev);
-        results.push({ diagram: mine.id, name, result: "synced", action: "pushed" });
-      } catch (e) {
-        results.push(failed(mine.id, name, e));
-      }
-    } else {
-      if (mine.ownerEmail !== email) {
-        results.push({ diagram: mine.id, name, result: "skipped", reason: "only its owner can save it here" });
-        continue;
-      }
-      try {
-        const full = (await call(r, "GET", `/api/diagrams/${encodeURIComponent(there.id)}`)) as unknown as Full;
-        const saved = await saveDiagram(db, mine.id, email, local("PUT", { rev: item.local_rev, doc: full.doc, name: full.name }), now);
-        if (!saved.ok) throw new HttpError(saved.status, "couldn't save it here");
-        await remember(mine.id, there.id, ((await saved.json()) as Listed).rev, full.rev);
-        results.push({ diagram: mine.id, name: full.name, result: "synced", action: "pulled" });
-      } catch (e) {
-        results.push(failed(mine.id, name, e));
-      }
-    }
+    results.push(await syncKnown(run, item, mine, there));
   }
-
-  // New here: made on the remote when this link pushes.
-  for (const mine of oursById.values()) {
-    if (!push) {
-      results.push({ diagram: mine.id, name: mine.name, result: "skipped", reason: "only here; this link only pulls" });
-      continue;
-    }
-    try {
-      const full = await asJson<Full>(getDiagram(db, mine.id, email));
-      const made = (await call(r, "POST", "/api/diagrams", { workspace: link.remote_workspace_id, name: full.name, doc: full.doc })) as unknown as Listed;
-      await remember(mine.id, made.id, full.rev, made.rev);
-      results.push({ diagram: mine.id, name: mine.name, result: "synced", action: "created there" });
-    } catch (e) {
-      results.push(failed(mine.id, mine.name, e));
-    }
-  }
-
-  // New on the remote: made here when this link pulls.
-  for (const there of theirsById.values()) {
-    if (!pull) {
-      results.push({ diagram: there.id, name: there.name, result: "skipped", reason: "only on the remote; this link only pushes" });
-      continue;
-    }
-    try {
-      const full = (await call(r, "GET", `/api/diagrams/${encodeURIComponent(there.id)}`)) as unknown as Full;
-      const made = await createDiagram(db, email, local("POST", { workspace: link.workspace_id, name: full.name, doc: full.doc }), now);
-      const row = (await made.json()) as Listed;
-      await remember(row.id, there.id, row.rev, full.rev);
-      results.push({ diagram: row.id, name: full.name, result: "synced", action: "created here" });
-    } catch (e) {
-      results.push(failed(there.id, there.name, e));
-    }
-  }
+  for (const mine of oursById.values()) results.push(await createThere(run, mine));
+  for (const there of theirsById.values()) results.push(await createHere(run, there));
 
   await db.prepare("UPDATE sync_links SET last_synced_at = ? WHERE id = ?").bind(now, link.id).run();
   const count = (result: Outcome["result"]) => results.filter(o => o.result === result).length;
@@ -442,35 +458,35 @@ async function runLink(env: Env, remote: RemoteRow, link: LinkRow, email: string
   });
 }
 
+function notAllowed(): never {
+  throw new HttpError(405, "method not allowed");
+}
+
+/** `/api/sync/remotes/:id/links[/:link[/run]]`. */
+async function linkRoute(env: Env, remote: RemoteRow, email: string, request: Request, linkId: string | undefined, run: string | undefined, now: number): Promise<Response> {
+  const method = request.method;
+  if (!linkId) return method === "POST" ? addLink(env, remote, email, request, now) : notAllowed();
+  const link = await env.DB.prepare("SELECT * FROM sync_links WHERE id = ? AND remote_id = ?").bind(linkId, remote.id).first<LinkRow>();
+  if (!link) throw new HttpError(404, "not found");
+  if (run) return method === "POST" ? runLink(env, remote, link, email, now) : notAllowed();
+  if (method !== "DELETE") return notAllowed();
+  await env.DB.prepare("DELETE FROM sync_links WHERE id = ?").bind(link.id).run();
+  return noContent();
+}
+
 /** `/api/sync/remotes[/:id[/links[/:link[/run]]]]`, for the person signed in to the app. */
 export async function syncRoute(env: Env, email: string, request: Request, match: RegExpExecArray, now: number): Promise<Response> {
   if (!syncEnabled(env)) throw new HttpError(404, "not found");
   const [remoteId, linkId, run] = [match[1], match[2], match[3]].map(s => (s === undefined ? undefined : decodeURIComponent(s)));
   const method = request.method;
-  const notAllowed = () => {
-    throw new HttpError(405, "method not allowed");
-  };
   if (!remoteId) {
     if (method === "GET") return listRemotes(env.DB, email);
     if (method === "POST") return addRemote(env, email, request, now);
     return notAllowed();
   }
   const remote = await ownRemote(env.DB, remoteId, email);
-  const onLinksPath = match[0].includes("/links");
-  if (!onLinksPath) {
-    if (method === "DELETE") {
-      await env.DB.prepare("DELETE FROM sync_remotes WHERE id = ?").bind(remote.id).run();
-      return noContent();
-    }
-    return notAllowed();
-  }
-  if (!linkId) return method === "POST" ? addLink(env, remote, email, request, now) : notAllowed();
-  const link = await env.DB.prepare("SELECT * FROM sync_links WHERE id = ? AND remote_id = ?").bind(linkId, remote.id).first<LinkRow>();
-  if (!link) throw new HttpError(404, "not found");
-  if (run) return method === "POST" ? runLink(env, remote, link, email, now) : notAllowed();
-  if (method === "DELETE") {
-    await env.DB.prepare("DELETE FROM sync_links WHERE id = ?").bind(link.id).run();
-    return noContent();
-  }
-  return notAllowed();
+  if (match[0].includes("/links")) return linkRoute(env, remote, email, request, linkId, run, now);
+  if (method !== "DELETE") return notAllowed();
+  await env.DB.prepare("DELETE FROM sync_remotes WHERE id = ?").bind(remote.id).run();
+  return noContent();
 }
