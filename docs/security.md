@@ -35,7 +35,17 @@ SHA-256 hash is stored; shown once. A token acts as its person, never more: **Re
 write** tokens may only make and save diagrams, take snapshots and save workspace types, never delete, move, change
 members, import or export, or manage tokens. A token can be limited to some workspaces. 120 writes a minute.
 Revoking works at once. Online, Access stops a request that carries only a token, so tokens matter only locally;
-online clients sign in through Access (Managed OAuth, `docs/mcp.md`).
+online clients sign in through Access (Managed OAuth, `docs/mcp.md`). Tokens can't manage sync.
+
+## Sync with another instance
+
+Off unless `DAIDAL_SYNC_KEY` is set, as it isn't on the hosted site (`worker/src/sync.ts`, `docs/sync.md`). Another
+instance's access token is checked against that instance before it's kept, sealed with AES-GCM under a key derived
+from `DAIDAL_SYNC_KEY` (HKDF-SHA-256), never sent back by the API and never logged; only its last four characters are
+shown. Calls to the other instance go only to the address given, over `https://` (plain `http://` only with
+`DAIDAL_SYNC_ALLOW_HTTP=true`), and don't follow redirects. Only the person who added a remote sees or uses it, and
+deleting the account deletes their remotes. A sync saves through the same revision check as the editor, so it never
+overwrites a save it didn't see.
 
 ## In the browser
 

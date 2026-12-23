@@ -85,6 +85,13 @@ npx wrangler dev --var DEV_USER_EMAIL:you@example.com
 
 Open http://localhost:8787 — signed in as that email, with a local SQLite database, no Cloudflare account needed.
 
+## Self-host with Docker
+
+`docker compose up -d` with [`compose.yaml`](compose.yaml) runs Daidal on port 8080, with its SQLite database in a
+volume and no Cloudflare account. Put your HTTPS proxy in front and choose how people sign in;
+[`docs/self-host.md`](docs/self-host.md) walks through it, and [`docs/sync.md`](docs/sync.md) keeps a workspace in
+step with one on another instance.
+
 ## Self-host on Cloudflare
 
 Daidal is one Worker, one D1 database and Cloudflare Access in front. Roughly:
@@ -115,11 +122,12 @@ account. The security model, limits and what is stored about people are in [`doc
 | Path | What |
 |---|---|
 | `worker/` | The Cloudflare Worker: API, auth, limits, MCP server, tests |
+| `server/` | The self-hosted server: the Worker behind Node's HTTP server, with SQLite in place of D1 (`Dockerfile`, `compose.yaml`) |
 | `app/` | The SvelteKit editor, served under `/app` |
 | `packages/core/` | The shared core, published as `@khorum/daidal-core`: the document types, scene model, SVG renderer, config and edits (no DOM, no dependencies), used by the app, the Worker and the Claude skill |
 | `skills/` | Claude skills: `daidal-diagram` draws a config inline in Claude |
-| `migrations/` | D1 schema |
-| `docs/` | MCP, security, stage, and design specs under `docs/superpowers/` |
+| `migrations/` | The database schema, for D1 and SQLite alike |
+| `docs/` | MCP, security, stage, self-hosting, sync, and design specs under `docs/superpowers/` |
 | `e2e/`, `docs-shots/` | Playwright end-to-end tests and documentation screenshots |
 | `stage/`, `scripts/` | Stage seed data and the config scripts CI uses |
 
