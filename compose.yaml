@@ -1,0 +1,27 @@
+# Daidal, self-hosted (docs/self-host.md): `docker compose up -d`, then open http://localhost:8080 behind your own
+# HTTPS proxy. Settings go in a .env file next to this one (never committed); the ones below are the usual set.
+services:
+  daidal:
+    image: ghcr.io/khorum-tech/daidal:latest
+    # Or build it from this checkout instead of pulling: `docker compose up -d --build`.
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      # The SQLite database lives here, kept across restarts and upgrades.
+      - daidal-data:/data
+    environment:
+      # The address people reach Daidal at, through your HTTPS proxy.
+      DAIDAL_PUBLIC_URL: ${DAIDAL_PUBLIC_URL:-}
+      # How people sign in (docs/sign-in.md): providers as JSON, their secrets, and who may sign in.
+      DAIDAL_AUTH_PROVIDERS: ${DAIDAL_AUTH_PROVIDERS:-}
+      DAIDAL_AUTH_ALLOW: ${DAIDAL_AUTH_ALLOW:-}
+      DAIDAL_AUTH_SECRET_OIDC: ${DAIDAL_AUTH_SECRET_OIDC:-}
+      DAIDAL_AUTH_SECRET_GOOGLE: ${DAIDAL_AUTH_SECRET_GOOGLE:-}
+      DAIDAL_AUTH_SECRET_GITHUB: ${DAIDAL_AUTH_SECRET_GITHUB:-}
+      # Turns on sync with another instance (docs/sync.md): at least 32 random characters, kept secret.
+      DAIDAL_SYNC_KEY: ${DAIDAL_SYNC_KEY:-}
+
+volumes:
+  daidal-data:

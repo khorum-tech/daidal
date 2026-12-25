@@ -1,0 +1,55 @@
+name: image
+
+# The self-hosted Docker image (Dockerfile, docs/self-host.md): every pull request that could change it builds it and
+# checks that it starts, serves the app, keeps its data across a restart and answers its health check. Publishing
+# happens in release.yml, when a version is released.
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - compose.yaml
+      - server/**
+      - worker/src/**
+      - migrations/**
+      - app/**
+      - package.json
+      - package-lock.json
+      - scripts/build-server.mjs
+      - scripts/assemble.mjs
+      - .github/workflows/image.yml
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the image
+        env:
+          BRANCH: ${{ github.head_ref }}
+          COMMIT: ${{ github.event.pull_request.head.sha }}
+        run: docker build --build-arg "DAIDAL_BRANCH=$BRANCH" --build-arg "DAIDAL_COMMIT=$COMMIT" -t daidal:ci .
+      - name: It starts, serves the app and the API, and keeps its data across a restart
+        run: |
+          set -eu
+          docker volume create daidal-ci
+          run() { docker run -d --name daidal-ci -p 8080:8080 -v daidal-ci:/data -e DEV_USER_EMAIL=ci@example.com daidal:ci; }
+          wait_up() { for _ in $(seq 1 30); do curl -fsS http://localhost:8080/version > /dev/null && return 0; sleep 1; done; docker logs daidal-ci; return 1; }
+          run && wait_up
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/app/)" = 200
+          curl -fsS -X POST -H 'content-type: application/json' -H 'origin: http://localhost:8080' \
+            -d '{"workspace":"personal:ci@example.com","name":"kept","doc":{"version":1,"nodes":[],"edges":[]}}' \
+            http://localhost:8080/api/diagrams > /dev/null
+          docker rm -f daidal-ci
+          run && wait_up
+          curl -fsS 'http://localhost:8080/api/diagrams?workspace=personal:ci@example.com' | grep -q '"name":"kept"'
+          for _ in $(seq 1 20); do
+            [ "$(docker inspect --format '{{.State.Health.Status}}' daidal-ci)" = healthy ] && exit 0
+            sleep 3
+          done
+          echo "::error::the image's health check never passed"; exit 1

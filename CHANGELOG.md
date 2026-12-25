@@ -5,6 +5,16 @@ All notable changes to Daidal. The format follows [Keep a Changelog](https://kee
 ## [Unreleased]
 
 ### Added
+- **Self-host with Docker, and sync with another instance** (issue #105). `docker compose up -d` runs Daidal on
+  port 8080 with no Cloudflare account: the same code as the hosted site, run by Node with SQLite on a volume
+  (`server/sqlite-d1.ts` answers the Worker's database calls as D1 does), migrations applied on start, the data kept
+  across restarts and upgrades, and a health check. The Worker's tests now run twice, on D1 and on SQLite. A release
+  publishes the image as `ghcr.io/khorum-tech/daidal`, and pull requests that touch it build and start it. With
+  `DAIDAL_SYNC_KEY` set, a self-hosted instance can add another instance as a remote with an access token made there,
+  link a workspace here to one there (push, pull or both), and sync it, with a result for each diagram: synced,
+  skipped or conflict. Tokens are sealed at rest and never sent back; the hosted site sets no key, so it has no sync
+  routes, and its deploy is unchanged. Migration 0009 adds the `sync_remotes`, `sync_links` and `sync_items` tables.
+  See `docs/self-host.md` and `docs/sync.md`. Core is unchanged.
 - **Sign-in with the providers you choose** (issue #106). A self-hosted Daidal can now sign people in through its own
   page at `/app/signin` with OpenID Connect, Google or GitHub, or trust a forward-auth proxy (Authelia, Authentik,
   oauth2-proxy), as well as Cloudflare Access. Providers are turned on with `DAIDAL_AUTH_PROVIDERS` (JSON), their

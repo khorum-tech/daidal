@@ -13,6 +13,7 @@ import { parseProfilePatch } from "./profile";
 import { mcpRoute } from "./mcp/server";
 import { ToolError, type Api } from "./mcp/tools";
 import { actorFor, bearerOf, checkToken, checkWorkspaces, countWrite, tokensRoute, type Actor, type TokenGrant } from "./tokens";
+import { SYNC_PATH, syncRoute } from "./sync";
 import { deleteType, putType } from "./types";
 import * as workspaces from "./workspaces";
 
@@ -243,6 +244,8 @@ async function route(request: Request, env: Env, getKeys: () => KeySource, as?: 
     if (url.pathname === "/api/me/export") return request.method === "GET" ? await exportAccount(env.DB, email, now) : notAllowed();
     const workspace = WORKSPACE_PATH.exec(url.pathname);
     if (workspace) return limitList(await workspaceRoute(request, env.DB, email, workspace, now), token, !workspace[1] && request.method === "GET");
+    const sync = SYNC_PATH.exec(url.pathname);
+    if (sync) return await syncRoute(env, email, request, sync, now);
     const diagram = DIAGRAM_PATH.exec(url.pathname);
     if (diagram) return await diagramRoute(request, env.DB, email, url, diagram, now);
     return json({ error: "not found" }, 404);

@@ -1,0 +1,21 @@
+# Only what the image build needs: the sources. Never local secrets, builds or dependencies.
+.git
+**/node_modules
+dist
+dist-server
+app/build
+app/.svelte-kit
+.wrangler
+.dev.vars
+.env
+.env.*
+wrangler.*.jsonc
+wrangler.*.secrets.json
+seed.sql
+test-results
+playwright-report
+videos
+.argo
+docs-shots
+demos
+data

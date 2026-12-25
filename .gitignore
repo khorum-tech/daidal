@@ -4,6 +4,8 @@
 node_modules
 # assembled by scripts/assemble.mjs
 dist
+# bundled by scripts/build-server.mjs
+dist-server
 .wrangler
 .dev.vars
 # your own addresses for the docs (see .env.example)

@@ -236,7 +236,8 @@ Two changes make self-hosting a one-hour tutorial instead of a Cloudflare
 account:
 
 1. **Storage behind a small driver.** D1 is SQLite, so the queries already
-   port. Put them behind an interface with a D1 driver (hosted) and a
+   port. (Done in #105 with Node's built-in `node:sqlite`, not a native package: `server/sqlite-d1.ts` answers the
+   Worker's D1 calls, and the Worker's tests run on both.) Put them behind an interface with a D1 driver (hosted) and a
    `better-sqlite3` / libsql driver (self-hosted). Postgres can come if anyone
    asks.
 2. **Identity from a header, not from Access specifically.** Today the Worker
